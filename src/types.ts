@@ -108,6 +108,21 @@ export interface Archetype {
   order?: number
   items: ArchetypeItem[]
   createdAt: number
+  /** Notes on an archetype on someone's own board (the master board's are kept in `archetypeNotes`). */
+  notes?: ArchetypeNoteText[]
+}
+
+/** A note someone wrote on an archetype. */
+export interface ArchetypeNoteText {
+  id: string
+  author: string
+  text: string
+  createdAt: number
+}
+
+/** A note on an archetype on the master board. Anyone can add one. */
+export interface ArchetypeNote extends ArchetypeNoteText {
+  archetypeId: string
 }
 
 /** Results someone reports back on a prototype. */
@@ -219,6 +234,7 @@ export interface Collections {
   submissions: Submission
   abilities: Ability
   archetypes: Archetype
+  archetypeNotes: ArchetypeNote
   responses: PrototypeResponse
   answers: Answer
   notes: ManualNoteDoc

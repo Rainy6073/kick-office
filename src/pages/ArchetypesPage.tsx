@@ -17,9 +17,9 @@ import { DropList, Sortable } from '../components/Sortable'
 import { useLiveSort } from '../liveSort'
 import { formatRatio, ratioTone, valuePerEffort } from '../ratio'
 import { cardsFirst, useCardSensors } from '../reorder'
-import { useIsPresenter, useLocalState } from '../session'
+import { useIsPresenter, useLocalState, useSession } from '../session'
 import { put, remove, useCollection } from '../sync/store'
-import { newId, type Ability, type Archetype } from '../types'
+import { newId, type Ability, type Archetype, type ArchetypeNoteText } from '../types'
 import ConfirmButton from '../components/ConfirmButton'
 
 /** Where archetypes are read from and saved to: the shared board or this device's own. */
@@ -28,6 +28,11 @@ interface Board {
   editable: boolean
   save: (a: Archetype) => void
   remove: (id: string) => void
+  notesFor: (archetypeId: string) => ArchetypeNoteText[]
+  addNote: (archetypeId: string, text: string) => void
+  /** Anyone can delete a note on their own board; on the master board, its author or the presenter. */
+  canDeleteNote: (note: ArchetypeNoteText) => boolean
+  removeNote: (archetypeId: string, noteId: string) => void
 }
 
 // Drag ids: "pal:<ability id>" for the ability list (dropping copies it), "card:<item key>" for a card on an archetype.
@@ -49,22 +54,37 @@ export default function ArchetypesPage() {
   const presenter = useIsPresenter()
   const abilities = useCollection('abilities')
   const master = useCollection('archetypes')
+  const masterNotes = useCollection('archetypeNotes')
+  const { name } = useSession()
   const [mine, setMine] = useLocalState<Archetype[]>('kickoff.myArchetypes', [])
   const [view, setView] = useLocalState<'master' | 'mine'>('kickoff.archetypeView', 'master')
   const showingMine = !presenter && view === 'mine'
 
+  const note = (text: string): ArchetypeNoteText => ({ id: newId(), author: name, text, createdAt: Date.now() })
+  const editMine = (id: string, change: (a: Archetype) => Archetype) => setMine((list) => list.map((a) => (a.id === id ? change(a) : a)))
   const board: Board = showingMine
     ? {
         archetypes: mine,
         editable: true,
         save: (a) => setMine((list) => (list.some((x) => x.id === a.id) ? list.map((x) => (x.id === a.id ? a : x)) : [...list, a])),
         remove: (id) => setMine((list) => list.filter((x) => x.id !== id)),
+        notesFor: (id) => mine.find((a) => a.id === id)?.notes ?? [],
+        addNote: (id, text) => editMine(id, (a) => ({ ...a, notes: [...(a.notes ?? []), note(text)] })),
+        canDeleteNote: () => true,
+        removeNote: (id, noteId) => editMine(id, (a) => ({ ...a, notes: (a.notes ?? []).filter((n) => n.id !== noteId) })),
       }
     : {
         archetypes: master,
         editable: presenter,
         save: (a) => put('archetypes', a),
-        remove: (id) => remove('archetypes', id),
+        remove: (id) => {
+          remove('archetypes', id)
+          masterNotes.filter((n) => n.archetypeId === id).forEach((n) => remove('archetypeNotes', n.id))
+        },
+        notesFor: (id) => masterNotes.filter((n) => n.archetypeId === id).sort((a, b) => a.createdAt - b.createdAt),
+        addNote: (archetypeId, text) => put('archetypeNotes', { ...note(text), archetypeId }),
+        canDeleteNote: (n) => presenter || n.author === name,
+        removeNote: (_, noteId) => remove('archetypeNotes', noteId),
       }
 
   const byId = useMemo(() => new Map(abilities.map((a) => [a.id, a])), [abilities])
@@ -133,14 +153,18 @@ export default function ArchetypesPage() {
   /** Copies an archetype (with its abilities) and puts the copy just after it. */
   const duplicate = (a: Archetype) => {
     const next = columns[columns.indexOf(a) + 1]
+    const id = newId()
+    const notes = board.notesFor(a.id)
     board.save({
       ...a,
-      id: newId(),
+      id,
+      ...(showingMine && { notes: notes.map((n) => ({ ...n, id: newId() })) }),
       name: `${a.name} copy`,
       items: a.items.map((i) => ({ ...i, key: newId() })),
       createdAt: Date.now(),
       order: next ? (rankOf(a) + rankOf(next)) / 2 : rankOf(a) + 1000,
     })
+    if (!showingMine) notes.forEach((n) => put('archetypeNotes', { ...n, id: newId(), archetypeId: id, createdAt: n.createdAt }))
   }
 
   // Dragging an archetype by its grip moves the whole column; the others slide aside.
@@ -182,7 +206,17 @@ export default function ArchetypesPage() {
 
   // Replaces your board, so it asks for a second click when there is something on it.
   const copyMaster = () => {
-    setMine(master.map((a) => ({ ...a, id: newId(), items: a.items.map((i) => ({ ...i, key: newId() })) })))
+    setMine(
+      master.map((a) => ({
+        ...a,
+        id: newId(),
+        items: a.items.map((i) => ({ ...i, key: newId() })),
+        notes: masterNotes
+          .filter((n) => n.archetypeId === a.id)
+          .sort((x, y) => x.createdAt - y.createdAt)
+          .map(({ author, text, createdAt }) => ({ id: newId(), author, text, createdAt })),
+      })),
+    )
   }
 
   const dragAbility = !live.activeId
@@ -422,6 +456,7 @@ function Column({ archetype, byId, abilities, board, cards, onDuplicate }: Colum
           ))}
         </select>
       )}
+      <Notes archetype={archetype} board={board} />
     </DropList>
     </div>
   )
@@ -444,5 +479,80 @@ function ColumnCard({ archetype, itemKey, ability, board }: { archetype: Archety
         onRemove={board.editable ? () => board.save({ ...archetype, items: archetype.items.filter((i) => i.key !== itemKey) }) : undefined}
       />
     </Sortable>
+  )
+}
+
+/** Notes on an archetype. Anyone can add one, even on the master board, where they're shared live. */
+function Notes({ archetype, board }: { archetype: Archetype; board: Board }) {
+  const notes = board.notesFor(archetype.id)
+  const [writing, setWriting] = useState(false)
+  const [text, setText] = useState('')
+  const close = () => {
+    setText('')
+    setWriting(false)
+  }
+  const submit = () => {
+    const trimmed = text.trim()
+    if (!trimmed) return
+    board.addNote(archetype.id, trimmed)
+    close()
+  }
+  return (
+    <section className="arch-notes" aria-label={`Notes on ${archetype.name}`}>
+      {notes.length > 0 && (
+        <ul className="arch-note-list">
+          {notes.map((n) => (
+            <li key={n.id}>
+              <span className="answer-head">
+                <strong>{n.author || 'Someone'}</strong>
+                {board.canDeleteNote(n) && (
+                  <ConfirmButton className="link danger small" onConfirm={() => board.removeNote(archetype.id, n.id)} confirmLabel="Delete?">
+                    ✕
+                  </ConfirmButton>
+                )}
+              </span>
+              <span className="answer-text">{n.text}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {writing ? (
+        <form
+          className="answer-form"
+          onSubmit={(e) => {
+            e.preventDefault()
+            submit()
+          }}
+        >
+          <textarea
+            autoFocus
+            value={text}
+            rows={2}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault()
+                submit()
+              } else if (e.key === 'Escape') close()
+            }}
+            enterKeyHint="done"
+            placeholder="Write a note…"
+            aria-label={`Note on ${archetype.name}`}
+          />
+          <div className="answer-form-foot">
+            <button type="button" className="link" onClick={close}>
+              Cancel
+            </button>
+            <button className="primary small" disabled={!text.trim()}>
+              Add note
+            </button>
+          </div>
+        </form>
+      ) : (
+        <button className="link arch-note-add" onClick={() => setWriting(true)}>
+          + Note
+        </button>
+      )}
+    </section>
   )
 }
