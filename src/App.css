@@ -1817,6 +1817,27 @@ span.ability-name {
 .nwh-column.tier-nice {
   border-top-color: var(--idea);
 }
+.nwh-column.tier-donts {
+  border-top-color: var(--muted);
+  background: var(--surface);
+}
+.nwh-column.tier-donts .card {
+  opacity: 0.75;
+}
+.nwh-column.tier-donts .card-name {
+  text-decoration: line-through;
+  text-decoration-color: var(--muted);
+}
+.nwh-overall {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+.nwh-overall strong {
+  color: var(--text);
+}
 .nwh-column .column-head h3 {
   font-size: 1.6rem;
   padding-top: 3px;

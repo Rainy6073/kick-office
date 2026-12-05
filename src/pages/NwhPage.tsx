@@ -4,6 +4,7 @@ import { useMemo, useRef } from 'react'
 import ResizeHandle from '../components/ResizeHandle'
 import { DropList, Sortable } from '../components/Sortable'
 import { useLiveSort } from '../liveSort'
+import { formatRatio, ratioTone, valuePerEffort } from '../ratio'
 import { cardsFirst, useCardSensors } from '../reorder'
 import { useIsPresenter, useLocalState } from '../session'
 import { put, useCollection, useDoc } from '../sync/store'
@@ -14,9 +15,34 @@ const TIERS: { id: PriorityTier; label: string; hint: string }[] = [
   { id: 'needs', label: 'Needs', hint: 'The robot must do these.' },
   { id: 'wants', label: 'Wants', hint: 'Worth doing if we can.' },
   { id: 'nice', label: 'Nice to Haves', hint: 'Only if there’s time.' },
+  { id: 'donts', label: 'Don’t', hint: 'We’ve decided against these.' },
 ]
+/** The tiers the robot is actually planned to do (everything but Don't). */
+const PLANNED: PriorityTier[] = ['needs', 'wants', 'nice']
 
-const empty = (id: string): Priorities => ({ id, needs: [], wants: [], nice: [] })
+const empty = (id: string): Priorities => ({ id, needs: [], wants: [], nice: [], donts: [] })
+
+const sum = (items: Ability[], key: 'effort' | 'value') => items.reduce((s, a) => s + (a[key] ?? 0), 0)
+
+/** Total effort, total value and value ÷ effort for a set of abilities. */
+function Totals({ items }: { items: Ability[] }) {
+  const effort = sum(items, 'effort')
+  const value = sum(items, 'value')
+  const ratio = valuePerEffort(effort, value)
+  return (
+    <>
+      <span>
+        Effort <strong>{effort}</strong>
+      </span>
+      <span>
+        Value <strong>{value}</strong>
+      </span>
+      <span className={`ratio-total ${ratioTone(ratio)}`} title="Total value ÷ total effort">
+        V/E <strong>{formatRatio(ratio)}</strong>
+      </span>
+    </>
+  )
+}
 
 /** Where a card can be dropped: a tier (optionally before a card in it), or back to the unsorted list. */
 type Target = { tier: PriorityTier | 'unsorted'; before?: string }
@@ -39,7 +65,7 @@ export default function NwhPage() {
   const byId = useMemo(() => new Map(abilities.map((a) => [a.id, a])), [abilities])
   const sorted = useMemo(() => [...abilities].sort((a, b) => a.createdAt - b.createdAt), [abilities])
   // Abilities deleted on the Effort / Value page simply drop out.
-  const tierIds = (t: PriorityTier) => board[t].filter((id) => byId.has(id))
+  const tierIds = (t: PriorityTier) => (board[t] ?? []).filter((id) => byId.has(id))
   const placed = new Set(TIERS.flatMap((t) => tierIds(t.id)))
   const unsorted = sorted.filter((a) => !placed.has(a.id))
 
@@ -49,10 +75,10 @@ export default function NwhPage() {
   const bodyRef = useRef<HTMLDivElement>(null)
 
   const move = (abilityId: string, target: Target) => {
-    const next: Priorities = { ...board, needs: [...board.needs], wants: [...board.wants], nice: [...board.nice] }
-    for (const t of TIERS) next[t.id] = next[t.id].filter((id) => id !== abilityId)
+    const next: Priorities = { ...board }
+    for (const t of TIERS) next[t.id] = (board[t.id] ?? []).filter((id) => id !== abilityId)
     if (target.tier !== 'unsorted') {
-      const list = next[target.tier]
+      const list = next[target.tier]!
       const at = target.before ? list.indexOf(target.before) : -1
       list.splice(at === -1 ? list.length : at, 0, abilityId)
     }
@@ -66,7 +92,8 @@ export default function NwhPage() {
   })
   const dragging = live.activeId
 
-  const mineHasItems = mine.needs.length + mine.wants.length + mine.nice.length > 0
+  const mineHasItems = TIERS.some((t) => (mine[t.id] ?? []).length > 0)
+  const planned = PLANNED.flatMap((t) => tierIds(t).map((id) => byId.get(id)!))
   const copyMaster = () => {
     setMine({ ...(master ?? empty('mine')), id: 'mine' })
   }
@@ -82,6 +109,10 @@ export default function NwhPage() {
             {editable
               ? 'Drag each ability into one column. Dragging moves it; drag it back to the list to unsort it.'
               : 'The master board, updated live by the presenter.'}
+          </p>
+          <p className="nwh-overall small" title="Needs, Wants and Nice to Haves together (Don’t is left out)">
+            <span className="muted">Overall ({planned.length} planned)</span>
+            <Totals items={planned} />
           </p>
         </div>
         <div className="row">
@@ -143,12 +174,7 @@ export default function NwhPage() {
                     <span>{t.hint}</span>
                   </div>
                   <div className="column-totals muted small">
-                    <span>
-                      Effort <strong>{items.reduce((s, a) => s + (a.effort ?? 0), 0)}</strong>
-                    </span>
-                    <span>
-                      Value <strong>{items.reduce((s, a) => s + (a.value ?? 0), 0)}</strong>
-                    </span>
+                    <Totals items={items} />
                   </div>
                   <div className="column-cards">
                     <SortableContext items={live.items(t.id)} strategy={verticalListSortingStrategy}>
@@ -199,6 +225,9 @@ function CardFace({ ability, lifted, onRemove }: { ability: Ability; lifted?: bo
       <span className="ev-badges">
         <span title="Effort">E {ability.effort ?? '–'}</span>
         <span title="Value">V {ability.value ?? '–'}</span>
+        <span title="Value ÷ effort" className={`ratio-badge ${ratioTone(valuePerEffort(ability.effort, ability.value))}`}>
+          {formatRatio(valuePerEffort(ability.effort, ability.value))}
+        </span>
       </span>
       {onRemove && (
         <button className="card-remove" onPointerDown={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()} onTouchStart={(e) => e.stopPropagation()} onClick={onRemove} aria-label={`Move ${ability.name} back to unsorted`}>

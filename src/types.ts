@@ -203,14 +203,16 @@ export interface FieldBoard {
   robotSize: number
 }
 
-export type PriorityTier = 'needs' | 'wants' | 'nice'
+export type PriorityTier = 'needs' | 'wants' | 'nice' | 'donts'
 
-/** Abilities sorted into Needs / Wants / Nice to Haves; each ability is in at most one tier. */
+/** Abilities sorted into Needs / Wants / Nice to Haves / Don'ts; each ability is in at most one tier. */
 export interface Priorities {
   id: string
   needs: string[]
   wants: string[]
   nice: string[]
+  /** Missing on boards saved before the Don't column existed. */
+  donts?: string[]
 }
 
 export interface Collections {
