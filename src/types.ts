@@ -29,7 +29,19 @@ export interface Submission {
     createdAt: number
     /** Set once it has been put in the Prototype group (prototypes from before the group existed are moved once). */
     grouped?: boolean
+    /** The category column it sits in; unset (or a deleted category) is Unsorted. */
+    categoryId?: string
   }
+}
+
+/** A column the presenter makes on the Prototypes page, with its own status. */
+export interface ProtoCategory {
+  id: string
+  name: string
+  status: PrototypeStatus
+  /** Left-to-right position. */
+  order: number
+  createdAt: number
 }
 
 /** Something a robot could do, rated on the Fibonacci scale. */
@@ -252,6 +264,7 @@ export interface Collections {
   answers: Answer
   notes: ManualNoteDoc
   groups: BoardGroup
+  protoCategories: ProtoCategory
   proposals: Proposal
   meta: ManualMeta
   priorities: Priorities

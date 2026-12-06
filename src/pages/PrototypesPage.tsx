@@ -10,7 +10,7 @@ import SubmissionCard from '../components/SubmissionCard'
 import { clockTime, navigate } from '../nav'
 import { useIsPresenter, useSession } from '../session'
 import { patch, put, remove, uploadFile, useCollection, useFileUrl } from '../sync/store'
-import { newId, PROTOTYPE_GROUP, type PrototypeStatus, type Submission } from '../types'
+import { newId, PROTOTYPE_GROUP, type ProtoCategory, type PrototypeStatus, type Submission } from '../types'
 import ConfirmButton from '../components/ConfirmButton'
 
 const STATUS: { id: PrototypeStatus; label: string }[] = [
@@ -19,6 +19,8 @@ const STATUS: { id: PrototypeStatus; label: string }[] = [
   { id: 'done', label: 'Done' },
 ]
 const statusLabel = (s: PrototypeStatus) => STATUS.find((x) => x.id === s)!.label
+/** The drop column for prototypes not in any category. */
+const UNSORTED = 'unsorted'
 
 type Filter = 'all' | 'mine'
 
@@ -30,6 +32,11 @@ export default function PrototypesPage({ openId }: { openId?: string }) {
   const { name } = useSession()
   const submissions = useCollection('submissions')
   const responses = useCollection('responses')
+  const categoryDocs = useCollection('protoCategories')
+  const categories = useMemo(() => [...categoryDocs].sort((a, b) => a.order - b.order), [categoryDocs])
+  const categoryIds = new Set(categories.map((c) => c.id))
+  /** The column a prototype sits in. */
+  const columnOf = (s: Submission) => (s.prototype?.categoryId && categoryIds.has(s.prototype.categoryId) ? s.prototype.categoryId : UNSORTED)
   const [filter, setFilter] = useState<Filter>('all')
   const sensors = useCardSensors()
 
@@ -46,8 +53,24 @@ export default function PrototypesPage({ openId }: { openId?: string }) {
 
   const shown = prototypes.filter((p) => filter === 'all' || isAssigned(p, name))
   const byId = new Map(submissions.map((s) => [s.id, s]))
-  const promote = (s: Submission, status: PrototypeStatus = 'todo') =>
-    patch('submissions', s.id, { prototype: { assignees: [], status, createdAt: Date.now(), grouped: true } })
+  const promote = (s: Submission) => patch('submissions', s.id, { prototype: { assignees: [], status: 'todo', createdAt: Date.now(), grouped: true } })
+  const addCategory = () =>
+    put('protoCategories', {
+      id: newId(),
+      name: `Category ${categories.length + 1}`,
+      status: 'todo',
+      order: (categories.at(-1)?.order ?? 0) + 1000,
+      createdAt: Date.now(),
+    })
+  /** Moves a category one place left (-1) or right (1). */
+  const shiftCategory = (c: ProtoCategory, by: -1 | 1) => {
+    const i = categories.indexOf(c)
+    const other = categories[i + by]
+    if (!other) return
+    patch('protoCategories', c.id, { order: other.order })
+    patch('protoCategories', other.id, { order: c.order })
+  }
+  const columns = [UNSORTED, ...categories.map((c) => c.id)]
   const canMove = (s: Submission) => presenter || (!!s.prototype && isAssigned(s, name))
 
   // Cards slide between and within the status columns while dragged; questions from
@@ -55,21 +78,22 @@ export default function PrototypesPage({ openId }: { openId?: string }) {
   const live = useLiveSort({
     lists: {
       inbox: inbox.map((s) => s.id),
-      ...Object.fromEntries(STATUS.map((st) => [st.id, shown.filter((p) => p.prototype!.status === st.id).map((p) => p.id)])),
+      ...Object.fromEntries(columns.map((col) => [col, shown.filter((p) => columnOf(p) === col).map((p) => p.id)])),
     },
     canEnter: (_id, from, to) => to !== 'inbox' || from === 'inbox',
     onMove: (id, to, before) => {
       const s = byId.get(id)
       if (!s || to === 'inbox') return
-      const status = to as PrototypeStatus
-      const prototype = s.prototype ? { ...s.prototype, status } : { assignees: [], status, createdAt: Date.now(), grouped: true }
-      placeSubmission(prototypes, id, shown.filter((p) => p.prototype!.status === status), before, { prototype })
+      const categoryId = to === UNSORTED ? undefined : to
+      const base = s.prototype ?? { assignees: [], status: 'todo' as PrototypeStatus, createdAt: Date.now(), grouped: true }
+      const prototype = { ...base, categoryId }
+      placeSubmission(prototypes, id, shown.filter((p) => columnOf(p) === to), before, { prototype })
     },
   })
   const dragged = live.activeId ? byId.get(live.activeId) : undefined
 
   const open = openId ? submissions.find((s) => s.id === openId) : undefined
-  if (openId && open?.prototype) return <PrototypeDetail submission={open} />
+  if (openId && open?.prototype) return <PrototypeDetail submission={open} categories={categories} />
 
   return (
     <DndContext sensors={sensors} collisionDetection={cardsFirst} {...live.handlers}>
@@ -81,7 +105,7 @@ export default function PrototypesPage({ openId }: { openId?: string }) {
             </header>
             <p className="muted small">
               {presenter
-                ? 'Questions in the Prototype group on the Question Board. Make them prototype tasks (or drag them into a column), then assign people.'
+                ? 'Questions in the Prototype group on the Question Board. Make them prototype tasks (or drag them into a category), then assign people.'
                 : 'Questions in the Prototype group on the Question Board. The presenter turns them into prototype tasks.'}
             </p>
             {/* Written here, a question goes straight into the Question Board's Prototype group. */}
@@ -115,6 +139,11 @@ export default function PrototypesPage({ openId }: { openId?: string }) {
         <section className="proto-main">
           <header className="section-head wrap">
             <h2>Prototypes</h2>
+            {presenter && (
+              <button className="primary" onClick={addCategory}>
+                + Category
+              </button>
+            )}
             <div className="filter-chips">
               {(
                 [
@@ -130,8 +159,8 @@ export default function PrototypesPage({ openId }: { openId?: string }) {
           </header>
           <p className="muted small proto-hint">
             {presenter
-              ? 'Drag cards between columns to change their status.'
-              : 'Drag prototypes assigned to you between columns to update their status. Tap a card to open it.'}
+              ? 'Make categories, then drag prototypes into them. Set each category’s status in its header. Tap a card to assign people.'
+              : 'Drag prototypes assigned to you between categories. Tap a card to open it.'}
           </p>
 
           {prototypes.length === 0 && (
@@ -143,19 +172,33 @@ export default function PrototypesPage({ openId }: { openId?: string }) {
           )}
 
           <div className="proto-columns">
-            {STATUS.map((st) => {
-              const items = live.items(st.id).map((id) => byId.get(id)!)
+            {columns.map((col, i) => {
+              const items = live.items(col).map((id) => byId.get(id)!)
+              const category = categories.find((c) => c.id === col)
+              // Unsorted only shows while something is in it, or while there are no categories yet.
+              if (!category && items.length === 0 && categories.length > 0 && !dragged) return null
               return (
-                <DropList key={st.id} group={st.id} enabled className={`column proto-column status-${st.id}`}>
-                  <header className="column-head">
-                    <h3>{st.label}</h3>
-                    <span className="count-pill">{items.length}</span>
-                  </header>
+                <DropList key={col} group={col} enabled className={`column proto-column ${category ? `status-${category.status}` : 'unsorted'}`}>
+                  {category ? (
+                    <CategoryHead
+                      category={category}
+                      count={items.length}
+                      editable={presenter}
+                      onShift={(by) => shiftCategory(category, by)}
+                      first={i === 1}
+                      last={i === columns.length - 1}
+                    />
+                  ) : (
+                    <header className="column-head">
+                      <h3>Unsorted</h3>
+                      <span className="count-pill">{items.length}</span>
+                    </header>
+                  )}
                   <div className="column-cards">
-                    <SortableContext items={live.items(st.id)} strategy={verticalListSortingStrategy}>
+                    <SortableContext items={live.items(col)} strategy={verticalListSortingStrategy}>
                     {items.map((p) => (
                       <Sortable key={p.id} id={p.id} enabled={canMove(p)} whole className={canMove(p) ? 'drag-src' : 'drag-src static'}>
-                        {p.prototype ? <ProtoCard p={p} updates={responseCount.get(p.id) ?? 0} /> : <SubmissionCard submission={p} />}
+                        {p.prototype ? <ProtoCard p={p} status={category?.status} updates={responseCount.get(p.id) ?? 0} /> : <SubmissionCard submission={p} />}
                       </Sortable>
                     ))}
                     </SortableContext>
@@ -170,7 +213,7 @@ export default function PrototypesPage({ openId }: { openId?: string }) {
       <DragOverlay dropAnimation={null}>
         {dragged && (
           <div className="proto-lifted">
-            {dragged.prototype ? <ProtoCard p={dragged} updates={responseCount.get(dragged.id) ?? 0} /> : <SubmissionCard submission={dragged} />}
+            {dragged.prototype ? <ProtoCard p={dragged} status={categories.find((c) => c.id === columnOf(dragged))?.status} updates={responseCount.get(dragged.id) ?? 0} /> : <SubmissionCard submission={dragged} />}
           </div>
         )}
       </DragOverlay>
@@ -178,14 +221,80 @@ export default function PrototypesPage({ openId }: { openId?: string }) {
   )
 }
 
-function ProtoCard({ p, updates }: { p: Submission; updates: number }) {
+/** A category's header: its name and status (the presenter can rename it, set its status, move or delete it). */
+function CategoryHead({
+  category: c,
+  count,
+  editable,
+  onShift,
+  first,
+  last,
+}: {
+  category: ProtoCategory
+  count: number
+  editable: boolean
+  onShift: (by: -1 | 1) => void
+  first: boolean
+  last: boolean
+}) {
+  return (
+    <header className="category-head">
+      <div className="column-head">
+        {editable ? (
+          <input
+            key={c.name}
+            defaultValue={c.name}
+            aria-label="Category name"
+            onBlur={(e) => {
+              const v = e.target.value.trim()
+              if (v && v !== c.name) patch('protoCategories', c.id, { name: v.slice(0, 60) })
+              else e.target.value = c.name
+            }}
+            onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+          />
+        ) : (
+          <h3>{c.name}</h3>
+        )}
+        <span className="count-pill">{count}</span>
+        {editable && (
+          <>
+            <button className="icon ghost" onClick={() => onShift(-1)} disabled={first} aria-label={`Move ${c.name} left`} title="Move left">
+              ‹
+            </button>
+            <button className="icon ghost" onClick={() => onShift(1)} disabled={last} aria-label={`Move ${c.name} right`} title="Move right">
+              ›
+            </button>
+            <ConfirmButton
+              className="icon ghost"
+              aria-label={`Delete ${c.name}`}
+              title="Delete this category (its prototypes go back to Unsorted)"
+              onConfirm={() => remove('protoCategories', c.id)}
+              confirmLabel="✕"
+            >
+              ✕
+            </ConfirmButton>
+          </>
+        )}
+      </div>
+      {editable ? (
+        <div className="segmented category-status" role="radiogroup" aria-label={`Status of ${c.name}`}>
+          {STATUS.map((st) => (
+            <button key={st.id} role="radio" aria-checked={c.status === st.id} onClick={() => patch('protoCategories', c.id, { status: st.id })}>
+              {st.label}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <span className={`status-pill ${c.status}`}>{statusLabel(c.status)}</span>
+      )}
+    </header>
+  )
+}
+
+function ProtoCard({ p, status, updates }: { p: Submission; status?: PrototypeStatus; updates: number }) {
   const { name } = useSession()
   return (
-    <button className={`proto-card status-${p.prototype!.status}`} onClick={() => navigate(`prototypes/${p.id}`)}>
-      <span className="proto-card-top">
-        <span className="muted small">{p.author}</span>
-        <span className={`status-pill ${p.prototype!.status}`}>{statusLabel(p.prototype!.status)}</span>
-      </span>
+    <button className={`proto-card${status ? ` status-${status}` : ''}`} onClick={() => navigate(`prototypes/${p.id}`)}>
       <span className="proto-title">{p.text}</span>
       <span className="assignees">
         {p.prototype!.assignees.length ? (
@@ -205,7 +314,7 @@ function ProtoCard({ p, updates }: { p: Submission; updates: number }) {
   )
 }
 
-function PrototypeDetail({ submission: s }: { submission: Submission }) {
+function PrototypeDetail({ submission: s, categories }: { submission: Submission; categories: ProtoCategory[] }) {
   const presenter = useIsPresenter()
   const { name } = useSession()
   const proto = s.prototype!
@@ -217,7 +326,8 @@ function PrototypeDetail({ submission: s }: { submission: Submission }) {
   )
   const [person, setPerson] = useState('')
   const canEdit = presenter
-  const canSetStatus = presenter || isAssigned(s, name)
+  const canMove = presenter || isAssigned(s, name)
+  const category = categories.find((c) => c.id === proto.categoryId)
 
   // Names people have used, to suggest when assigning.
   const knownNames = useMemo(
@@ -253,11 +363,6 @@ function PrototypeDetail({ submission: s }: { submission: Submission }) {
       </div>
 
       <section className="detail-card">
-        <div className="row">
-          <span className="muted small">
-            from {s.author} · {clockTime(s.createdAt)}
-          </span>
-        </div>
         {canEdit ? (
           <textarea
             key={s.text}
@@ -279,18 +384,22 @@ function PrototypeDetail({ submission: s }: { submission: Submission }) {
 
         <div className="detail-meta">
           <div>
-            <h4>Status</h4>
-            {canSetStatus ? (
-              <div className="segmented">
-                {STATUS.map((st) => (
-                  <button key={st.id} role="radio" aria-checked={proto.status === st.id} onClick={() => setProto({ status: st.id })}>
-                    {st.label}
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <span className={`status-pill ${proto.status}`}>{statusLabel(proto.status)}</span>
-            )}
+            <h4>Category</h4>
+            <div className="row">
+              {canMove ? (
+                <select value={category?.id ?? ''} onChange={(e) => setProto({ categoryId: e.target.value || undefined })} aria-label="Category">
+                  <option value="">Unsorted</option>
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <strong>{category?.name ?? 'Unsorted'}</strong>
+              )}
+              {category && <span className={`status-pill ${category.status}`}>{statusLabel(category.status)}</span>}
+            </div>
           </div>
           <div>
             <h4>Assigned to</h4>

@@ -4055,3 +4055,44 @@ button.icon.armed {
   flex-wrap: wrap;
   gap: 8px;
 }
+
+/* Prototypes: the presenter's categories. */
+.proto-columns {
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+}
+.proto-column.unsorted {
+  border-top-color: var(--border);
+  border-style: dashed;
+}
+.proto-column.status-todo {
+  border-top-color: var(--accent);
+}
+.category-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.category-head > .status-pill {
+  display: inline-block;
+  align-self: flex-start;
+  margin-left: 6px;
+}
+.category-status {
+  align-self: stretch;
+}
+.category-status button {
+  flex: 1;
+  font-size: 0.75rem;
+  padding: 4px 6px;
+}
+.category-status button[aria-checked='true'] {
+  font-weight: 700;
+}
+.proto-column.status-active .category-status button[aria-checked='true'] {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.proto-column.status-done .category-status button[aria-checked='true'] {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
