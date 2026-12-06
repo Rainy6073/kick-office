@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import { loadPdf } from '../reader/pdf'
 import { useLocalState } from '../session'
 import { resolveFileUrl, useDoc } from '../sync/store'
-import { newId, type Alliance, type BoardRobot, type BoardStroke, type FieldBoard as Board, type FieldImage } from '../types'
+import { newId, type Alliance, type BoardRobot, type BoardStroke, type BoardText, type FieldBoard as Board, type FieldImage } from '../types'
 import { findFieldCandidates, renderRegion } from './fieldExtract'
 import FieldPicker, { type PickedField } from './FieldPicker'
 import { saveLocalFile, useLocalFileUrl } from './localFiles'
 import ConfirmButton from '../components/ConfirmButton'
 
-type Tool = 'move' | 'pen' | 'line' | 'erase'
+type Tool = 'move' | 'pen' | 'line' | 'text' | 'erase'
 
 const COLORS = [
   { value: '#d0101b', name: 'Red' },
@@ -22,6 +22,11 @@ const WIDTHS = [
   { value: 0.003, name: 'Thin' },
   { value: 0.006, name: 'Medium' },
   { value: 0.011, name: 'Thick' },
+]
+const TEXT_SIZES = [
+  { value: 0.018, name: 'Small text' },
+  { value: 0.026, name: 'Medium text' },
+  { value: 0.04, name: 'Large text' },
 ]
 const ALLIANCE_FILL: Record<Alliance, string> = { red: '#d0101b', blue: '#1d6fa8', neutral: '#555' }
 /** Width of the drawing in SVG units; height follows the field image. */
@@ -72,6 +77,11 @@ export default function FieldBoard() {
   const [color, setColor] = useState(COLORS[2].value)
   const [width, setWidth] = useState(WIDTHS[1].value)
   const [arrow, setArrow] = useState(true)
+  const [textSize, setTextSize] = useState(TEXT_SIZES[1].value)
+  // A label being typed: a new one (no id) or an existing one being edited.
+  const [editing, setEditing] = useState<{ id?: string; x: number; y: number; value: string; color: string; size: number } | null>(null)
+  const editingRef = useRef(editing)
+  editingRef.current = editing
   const [picking, setPicking] = useState(false)
   // In-progress changes (a robot being dragged, a stroke being drawn) shown before saving.
   const [draft, setDraftState] = useState<Board | null>(null)
@@ -90,7 +100,9 @@ export default function FieldBoard() {
   const historyRef = useRef<Board[]>([])
   const svgRef = useRef<SVGSVGElement>(null)
   const gesture = useRef<
-    { kind: 'robot'; id: string; dx: number; dy: number } | { kind: 'rotate'; id: string } | { kind: 'draw' } | { kind: 'erase' } | null
+    | { kind: 'robot'; id: string; dx: number; dy: number }
+    | { kind: 'text'; id: string; dx: number; dy: number }
+    | { kind: 'rotate'; id: string } | { kind: 'draw' } | { kind: 'erase' } | null
   >(null)
   // The robot picked with the Move tool, which shows a handle for turning it.
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -179,6 +191,33 @@ export default function FieldBoard() {
       return Math.abs(lx) <= robotPx / 2 && Math.abs(ly) <= robotPx / 2
     })
 
+  const texts = board.texts ?? []
+  /** The label under a point, top-most first. Its box is estimated from its length. */
+  const textAt = (p: [number, number], list = texts) =>
+    [...list].reverse().find((t) => {
+      const [cx, cy] = px([t.x, t.y])
+      const h = t.size * VW
+      const w = Math.max(h, t.text.length * h * 0.58)
+      return Math.abs(p[0] - cx) <= w / 2 + 4 && Math.abs(p[1] - cy) <= h * 0.65 + 4
+    })
+
+  /** Saves the label being typed (an emptied label is removed). */
+  const finishEdit = () => {
+    const e = editingRef.current
+    if (!e) return
+    setEditing(null)
+    const text = e.value.trim()
+    const list = stored.texts ?? []
+    if (e.id) {
+      const before = list.find((t) => t.id === e.id)
+      if (!before || before.text === text) return
+      commit({ ...stored, texts: text ? list.map((t) => (t.id === e.id ? { ...t, text } : t)) : list.filter((t) => t.id !== e.id) })
+    } else if (text) {
+      commit({ ...stored, texts: [...list, { id: newId(), x: e.x, y: e.y, text, color: e.color, size: e.size }] })
+    }
+  }
+  const editText = (t: BoardText) => setEditing({ id: t.id, x: t.x, y: t.y, value: t.text, color: t.color, size: t.size })
+
   const selected = tool === 'move' ? board.robots.find((r) => r.id === selectedId) : undefined
   /** Distance from a robot's center to its turning handle. */
   const handleReach = robotPx / 2 + Math.max(14, robotPx * 0.45)
@@ -194,6 +233,8 @@ export default function FieldBoard() {
   const eraseAt = (p: [number, number], b: Board): Board => {
     const robot = robotAt(p, b.robots)
     if (robot) return { ...b, robots: b.robots.filter((r) => r !== robot) }
+    const text = textAt(p, b.texts ?? [])
+    if (text) return { ...b, texts: (b.texts ?? []).filter((t) => t !== text) }
     for (let i = b.strokes.length - 1; i >= 0; i--) {
       const s = b.strokes[i]
       const pts = s.points.map(px)
@@ -206,6 +247,16 @@ export default function FieldBoard() {
 
   const onDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (!field || e.button !== 0) return
+    if (tool === 'text') {
+      // Keeps the click from taking focus away from the box that's about to open.
+      e.preventDefault()
+      finishEdit()
+      const p = toSvg(e)
+      const hit = textAt(p)
+      if (hit) editText(hit)
+      else setEditing({ ...xy(norm(p)), value: '', color, size: textSize })
+      return
+    }
     try {
       e.currentTarget.setPointerCapture(e.pointerId)
     } catch {
@@ -224,7 +275,15 @@ export default function FieldBoard() {
       }
       const robot = robotAt(p)
       setSelectedId(robot?.id ?? null)
-      if (!robot) return
+      if (!robot) {
+        const text = textAt(p)
+        if (!text) return
+        const [cx, cy] = px([text.x, text.y])
+        gesture.current = { kind: 'text', id: text.id, dx: p[0] - cx, dy: p[1] - cy }
+        historyRef.current = [...historyRef.current.slice(-UNDO_LIMIT + 1), stored]
+        setDraft(stored)
+        return
+      }
       const [cx, cy] = px([robot.x, robot.y])
       gesture.current = { kind: 'robot', id: robot.id, dx: p[0] - cx, dy: p[1] - cy }
       historyRef.current = [...historyRef.current.slice(-UNDO_LIMIT + 1), stored]
@@ -258,6 +317,9 @@ export default function FieldBoard() {
       const current = draftRef.current ?? stored
       const next = { ...current, robots: current.robots.map((r) => (r.id === g.id ? { ...r, ...xy(norm([p[0] - g.dx, p[1] - g.dy])) } : r)) }
       setDraft(next)
+    } else if (g.kind === 'text') {
+      const current = draftRef.current ?? stored
+      setDraft({ ...current, texts: (current.texts ?? []).map((t) => (t.id === g.id ? { ...t, ...xy(norm([p[0] - g.dx, p[1] - g.dy])) } : t)) })
     } else if (g.kind === 'erase') {
       setDraft(eraseAt(p, draftRef.current ?? stored))
     } else if (pendingRef.current) {
@@ -303,8 +365,13 @@ export default function FieldBoard() {
   }
 
   const rename = (e: React.MouseEvent) => {
-    const robot = robotAt(toSvg(e))
-    if (!robot) return
+    const p = toSvg(e)
+    const robot = robotAt(p)
+    if (!robot) {
+      const text = textAt(p)
+      if (text) editText(text)
+      return
+    }
     const label = prompt('Robot label (e.g. team number)', robot.label)?.trim()
     if (label) commit({ ...stored, robots: stored.robots.map((r) => (r.id === robot.id ? { ...r, label: label.slice(0, 8) } : r)) })
   }
@@ -362,7 +429,7 @@ export default function FieldBoard() {
     clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
     clone.setAttribute('width', String(canvas.width))
     clone.setAttribute('height', String(canvas.height))
-    for (const t of clone.querySelectorAll('text')) {
+    for (const t of clone.querySelectorAll('.fb-robot text')) {
       t.setAttribute('fill', '#fff')
       t.setAttribute('font-family', 'Helvetica, Arial, sans-serif')
       t.setAttribute('font-weight', '700')
@@ -455,6 +522,7 @@ export default function FieldBoard() {
                   ['move', '✋ Move'],
                   ['pen', '✎ Draw'],
                   ['line', '╱ Line'],
+                  ['text', 'T Text'],
                   ['erase', '⌫ Erase'],
                 ] as [Tool, string][]
               ).map(([t, label]) => (
@@ -463,7 +531,7 @@ export default function FieldBoard() {
                 </button>
               ))}
             </div>
-            {(tool === 'pen' || tool === 'line') && (
+            {(tool === 'pen' || tool === 'line' || tool === 'text') && (
               <>
                 <div className="swatches" role="radiogroup" aria-label="Color">
                   {COLORS.map((c) => (
@@ -479,16 +547,28 @@ export default function FieldBoard() {
                     />
                   ))}
                 </div>
-                <select value={width} onChange={(e) => setWidth(Number(e.target.value))} aria-label="Line width">
-                  {WIDTHS.map((w) => (
-                    <option key={w.value} value={w.value}>
-                      {w.name}
-                    </option>
-                  ))}
-                </select>
-                <label className="check">
-                  <input type="checkbox" checked={arrow} onChange={(e) => setArrow(e.target.checked)} /> Arrow
-                </label>
+                {tool === 'text' ? (
+                  <select value={textSize} onChange={(e) => setTextSize(Number(e.target.value))} aria-label="Text size">
+                    {TEXT_SIZES.map((w) => (
+                      <option key={w.value} value={w.value}>
+                        {w.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <>
+                    <select value={width} onChange={(e) => setWidth(Number(e.target.value))} aria-label="Line width">
+                      {WIDTHS.map((w) => (
+                        <option key={w.value} value={w.value}>
+                          {w.name}
+                        </option>
+                      ))}
+                    </select>
+                    <label className="check">
+                      <input type="checkbox" checked={arrow} onChange={(e) => setArrow(e.target.checked)} /> Arrow
+                    </label>
+                  </>
+                )}
               </>
             )}
             <span className="fb-sep" />
@@ -513,7 +593,11 @@ export default function FieldBoard() {
             <button onClick={undo} title="Undo (⌘Z / Ctrl+Z)">
               ↶ Undo
             </button>
-            <ConfirmButton onConfirm={() => commit({ ...stored, strokes: [] })} disabled={!stored.strokes.length} confirmLabel="Clear all lines?">
+            <ConfirmButton
+              onConfirm={() => commit({ ...stored, strokes: [], texts: [] })}
+              disabled={!stored.strokes.length && !stored.texts?.length}
+              confirmLabel="Clear all lines and text?"
+            >
               Clear lines
             </ConfirmButton>
             <ConfirmButton onConfirm={() => commit({ ...stored, robots: [] })} disabled={!stored.robots.length} confirmLabel="Clear all robots?">
@@ -559,6 +643,10 @@ export default function FieldBoard() {
             {strokes.map((s) => (
               <StrokeView key={s.id} stroke={s} px={px} />
             ))}
+            {texts.map((t) =>
+              t.id === editing?.id ? null : <TextView key={t.id} label={t} px={px} />,
+            )}
+            {editing && <TextView label={{ id: '', ...editing, text: editing.value || ' ' }} px={px} ghost />}
             {board.robots.map((r) => {
               const [cx, cy] = px([r.x, r.y])
               const isSelected = r.id === selected?.id
@@ -600,16 +688,18 @@ export default function FieldBoard() {
             })}
           </svg>
         )}
+        {editing && svgRef.current && <TextInput editing={editing} svg={svgRef.current} vw={VW} vh={VH} onChange={(value) => setEditing({ ...editing, value })} onDone={finishEdit} onCancel={() => setEditing(null)} />}
       </div>
       {field && (
         <p className="muted small fb-hint">
           {tool === 'move' &&
             (selected
               ? 'Drag the yellow handle to turn the robot (it snaps to 45°), or press [ and ]. The white bar is the front.'
-              : 'Drag robots to move them. Click one to turn it. Double-click a robot to rename it (e.g. a team number).')}
+              : 'Drag robots and text to move them. Click a robot to turn it. Double-click a robot to rename it, or a label to edit it.')}
           {tool === 'pen' && 'Draw paths freehand.'}
           {tool === 'line' && 'Drag to draw a straight line.'}
-          {tool === 'erase' && 'Click or drag over lines and robots to erase them.'}
+          {tool === 'text' && 'Click the field to add text, or click a label to change it. Press Enter when done. Use Move to drag labels.'}
+          {tool === 'erase' && 'Click or drag over lines, text and robots to erase them.'}
         </p>
       )}
 
@@ -647,5 +737,81 @@ function StrokeView({ stroke: s, px }: { stroke: BoardStroke; px: (p: [number, n
       <path d={d} fill="none" stroke={s.color} strokeWidth={w} strokeLinecap="round" strokeLinejoin="round" />
       {head && <polygon points={head} fill={s.color} />}
     </g>
+  )
+}
+
+const TEXT_FONT = 'Helvetica, Arial, sans-serif'
+
+/** A label on the field, outlined so it reads on any part of it. Styled with attributes so it survives the PNG export. */
+function TextView({ label: t, px, ghost }: { label: BoardText; px: (p: [number, number]) => [number, number]; ghost?: boolean }) {
+  const [x, y] = px([t.x, t.y])
+  const size = t.size * VW
+  const outline = t.color === '#ffffff' || t.color === '#f5c400' ? 'rgb(0 0 0 / 0.75)' : 'rgb(255 255 255 / 0.9)'
+  return (
+    <text
+      className="fb-text"
+      x={x}
+      y={y}
+      textAnchor="middle"
+      dominantBaseline="central"
+      fontSize={size}
+      fontFamily={TEXT_FONT}
+      fontWeight={700}
+      fill={t.color}
+      stroke={outline}
+      strokeWidth={Math.max(2, size * 0.16)}
+      strokeLinejoin="round"
+      paintOrder="stroke"
+      opacity={ghost ? 0 : 1}
+    >
+      {t.text}
+    </text>
+  )
+}
+
+/** The box a label is typed into, laid over the field where it will go. */
+function TextInput({
+  editing,
+  svg,
+  vw,
+  vh,
+  onChange,
+  onDone,
+  onCancel,
+}: {
+  editing: { x: number; y: number; value: string; color: string; size: number }
+  svg: SVGSVGElement
+  vw: number
+  vh: number
+  onChange: (value: string) => void
+  onDone: () => void
+  onCancel: () => void
+}) {
+  const ctm = svg.getScreenCTM()
+  if (!ctm) return null
+  const at = new DOMPoint(editing.x * vw, editing.y * vh).matrixTransform(ctm)
+  const fontPx = Math.max(13, editing.size * vw * ctm.a)
+  return (
+    <input
+      autoFocus
+      className="fb-text-input"
+      value={editing.value}
+      placeholder="Type…"
+      aria-label="Text on the field"
+      maxLength={80}
+      style={{ left: at.x, top: at.y, fontSize: fontPx, color: editing.color, width: `${Math.max(6, editing.value.length + 2)}ch` }}
+      onFocus={(e) => e.currentTarget.select()}
+      onChange={(e) => onChange(e.target.value)}
+      onBlur={onDone}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault()
+          e.currentTarget.blur()
+        } else if (e.key === 'Escape') {
+          e.preventDefault()
+          onCancel()
+        }
+      }}
+    />
   )
 }

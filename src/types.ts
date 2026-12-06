@@ -211,9 +211,22 @@ export interface BoardStroke {
   arrow: boolean
 }
 
+/** A text label on the field; x/y are its center as fractions of the image's width/height. */
+export interface BoardText {
+  id: string
+  x: number
+  y: number
+  text: string
+  color: string
+  /** Letter height as a fraction of the image width. */
+  size: number
+}
+
 export interface FieldBoard {
   robots: BoardRobot[]
   strokes: BoardStroke[]
+  /** Missing on boards saved before text could be added. */
+  texts?: BoardText[]
   /** Robot size as a fraction of the image width. */
   robotSize: number
 }

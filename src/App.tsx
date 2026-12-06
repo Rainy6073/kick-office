@@ -101,7 +101,7 @@ export default function App() {
                   aria-current={p === page ? 'page' : undefined}
                   title={'title' in p ? p.title : undefined}
                 >
-                  <span className="tab-num">{i + 1}</span>
+                  <span className="tab-num">{p.path === 'tools' ? '*' : i + 1}</span>
                   <span className="tab-label">{p.label}</span>
                   <span className="tab-short">{p.short}</span>
                 </a>
