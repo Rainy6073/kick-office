@@ -415,6 +415,7 @@ function Column({ archetype, byId, abilities, board, cards, onDuplicate }: Colum
           </ConfirmButton>
         )}
       </header>
+      <Notes archetype={archetype} board={board} />
       <div className="column-totals muted small">
         <span>{items.length} abilities</span>
         <span>
@@ -456,7 +457,6 @@ function Column({ archetype, byId, abilities, board, cards, onDuplicate }: Colum
           ))}
         </select>
       )}
-      <Notes archetype={archetype} board={board} />
     </DropList>
     </div>
   )

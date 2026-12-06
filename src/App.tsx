@@ -18,7 +18,7 @@ const PAGES = [
   { path: 'effort-value', label: 'Effort / Value', short: 'E/V' },
   { path: 'prototypes', label: 'Prototypes', short: 'Prototypes' },
   { path: 'archetypes', label: 'Archetypes', short: 'Archetypes' },
-  { path: 'nwh', label: 'NWH', short: 'NWH', title: 'Needs, Wants & Nice to Haves' },
+  { path: 'nwh', label: 'NWNtH', short: 'NWNtH', title: 'Needs, Wants & Nice to Haves' },
   { path: 'tools', label: 'Tools', short: 'Tools' },
 ] as const
 

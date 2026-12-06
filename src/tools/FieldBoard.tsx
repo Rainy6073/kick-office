@@ -76,7 +76,7 @@ export default function FieldBoard() {
   const [tool, setTool] = useState<Tool>('pen')
   const [color, setColor] = useState(COLORS[2].value)
   const [width, setWidth] = useState(WIDTHS[1].value)
-  const [arrow, setArrow] = useState(true)
+  const [arrow, setArrow] = useState(false)
   const [textSize, setTextSize] = useState(TEXT_SIZES[1].value)
   // A label being typed: a new one (no id) or an existing one being edited.
   const [editing, setEditing] = useState<{ id?: string; x: number; y: number; value: string; color: string; size: number } | null>(null)

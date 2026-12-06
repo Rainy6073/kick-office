@@ -31,6 +31,39 @@ const UNDO_LIMIT = 100
 const TEAMS: Team[] = ['effort', 'value']
 const teamName = (t: Team) => (t === 'effort' ? 'Effort' : 'Value')
 
+/** Sorting the list by clicking a column header (per device). */
+type ColSort = { key: SortKey; dir: 1 | -1 } | null
+/** The direction a column sorts in first: best first (low effort, high value). */
+const FIRST_DIR: Record<SortKey, 1 | -1> = { name: 1, effort: 1, value: -1, ratio: -1 }
+const colValue = (a: Ability, key: Exclude<SortKey, 'name'>) => (key === 'ratio' ? valuePerEffort(a.effort, a.value) : a[key])
+/** Sorts by a column; unrated abilities always go last. */
+function sortByColumn<T extends Ability>(list: T[], sort: NonNullable<ColSort>): T[] {
+  return [...list].sort((a, b) => {
+    if (sort.key === 'name') return a.name.localeCompare(b.name) * sort.dir
+    const x = colValue(a, sort.key)
+    const y = colValue(b, sort.key)
+    if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1
+    return (x - y) * sort.dir
+  })
+}
+/** Click once to sort, again to flip, a third time to go back to the list's own order. */
+const nextSort = (sort: ColSort, key: SortKey): ColSort =>
+  sort?.key !== key ? { key, dir: FIRST_DIR[key] } : sort.dir === FIRST_DIR[key] ? { key, dir: (-sort.dir) as 1 | -1 } : null
+
+function SortHeader({ label, col, sort, onSort, title, className }: { label: string; col: SortKey; sort: ColSort; onSort: (s: ColSort) => void; title?: string; className?: string }) {
+  const on = sort?.key === col
+  return (
+    <span role="columnheader" className={className} aria-sort={on ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
+      <button className={`sort-head${on ? ' on' : ''}`} onClick={() => onSort(nextSort(sort, col))} title={title ?? `Sort by ${label.toLowerCase()}`}>
+        {label}
+        <span className="sort-arrow" aria-hidden>
+          {on ? (sort.dir === 1 ? '▲' : '▼') : '↕'}
+        </span>
+      </button>
+    </span>
+  )
+}
+
 const rating = (e: number | null, v: number | null) => (e == null || v == null ? 'not rated' : `E${e} · V${v}`)
 
 type SortKey = 'name' | 'value' | 'effort' | 'ratio'
@@ -56,6 +89,9 @@ export default function EffortValuePage() {
     followPointer(e, (ev) => setListWidth(clampWidth(ev.clientX - left)))
   }
   const [highlight, setHighlight] = useState<string | null>(null)
+  const [colSort, setColSort] = useLocalState<ColSort>('kickoff.evColSort', null)
+  // The presenter's own choice of which team's board to show while split.
+  const [focusTeam, setFocusTeam] = useLocalState<Team | 'both'>('kickoff.evFocusTeam', 'both')
   const sorted = useMemo(() => [...abilities].sort((a, b) => rankOf(a) - rankOf(b)), [abilities])
   const byId = useMemo(() => new Map(abilities.map((a) => [a.id, a])), [abilities])
   // Suggestions for abilities that were since deleted are dropped.
@@ -223,6 +259,8 @@ export default function EffortValuePage() {
     },
   })
   const dragging = live.activeId
+  // Rows in the order shown: the list's own (draggable) order, or a column sort.
+  const rowIds = colSort ? sortByColumn(shown, colSort).map((a) => a.id) : live.items('abilities')
   const sortBy = (key: SortKey) => {
     const rule = SORTS.find((s) => s.id === key)!
     ;[...sorted].sort(rule.compare).forEach((a, i) => a.order !== (i + 1) * 1000 && patch('abilities', a.id, { order: (i + 1) * 1000 }))
@@ -280,13 +318,11 @@ export default function EffortValuePage() {
           </div>
           <div className="ability-table" role="table">
             <div className="ability-row head solo" role="row">
-              <span role="columnheader">Ability</span>
-              <span role="columnheader" className="h-num">
-                {teamName(myTeam)}
-              </span>
+              <SortHeader label="Ability" col="name" sort={colSort} onSort={setColSort} />
+              <SortHeader label={teamName(myTeam)} col={myTeam} sort={colSort?.key === 'ratio' ? null : colSort} onSort={setColSort} className="h-num" />
             </div>
             {sorted.length === 0 && <p className="empty muted">No abilities yet.</p>}
-            {sorted.map((a) => (
+            {(colSort && colSort.key !== 'ratio' ? sortByColumn(shown, colSort) : sorted).map((a) => (
               <div
                 key={a.id}
                 role="row"
@@ -341,7 +377,7 @@ export default function EffortValuePage() {
         </p>
 
         {presenter && splitOn && split && (
-          <TeamsPanel split={split} members={members} online={online} onToggleEditor={toggleEditor} onUnstick={(id) => remove('teamMembers', id)} onMerge={merge} />
+          <TeamsPanel focus={focusTeam} onFocus={setFocusTeam} split={split} members={members} online={online} onToggleEditor={toggleEditor} onUnstick={(id) => remove('teamMembers', id)} onMerge={merge} />
         )}
 
         {presenter && queue.length > 0 && (
@@ -428,27 +464,38 @@ export default function EffortValuePage() {
           <div className="ability-table" role="table">
             <div className="ability-row head" role="row">
               {presenter && <span />}
-              <span role="columnheader">Ability</span>
-              <span role="columnheader" className="h-num">
-                Effort
-              </span>
-              <span role="columnheader" className="h-num">
-                Value
-              </span>
-              <span role="columnheader" className="h-num" title="Value ÷ effort: how much value each unit of effort buys">
-                V/E
-              </span>
+              <SortHeader label="Ability" col="name" sort={colSort} onSort={setColSort} />
+              <SortHeader label="Effort" col="effort" sort={colSort} onSort={setColSort} className="h-num" />
+              <SortHeader label="Value" col="value" sort={colSort} onSort={setColSort} className="h-num" />
+              <SortHeader
+                label="V/E"
+                col="ratio"
+                sort={colSort}
+                onSort={setColSort}
+                className="h-num"
+                title="Value ÷ effort: how much value each unit of effort buys. Click to sort."
+              />
               {presenter && <span />}
             </div>
+            {colSort && sorted.length > 1 && (
+              <p className="sort-note muted small">
+                Sorted by {colSort.key === 'ratio' ? 'V/E' : colSort.key === 'name' ? 'name' : colSort.key} on this screen
+                {presenter ? ', so rows can’t be dragged. ' : '. '}
+                <button className="link small" onClick={() => setColSort(null)}>
+                  Back to list order
+                </button>
+              </p>
+            )}
             {sorted.length === 0 && (
               <p className="empty muted">{presenter ? 'Add everything a robot could do this season.' : 'No abilities yet.'}</p>
             )}
-            <SortableContext items={live.items('abilities')} strategy={verticalListSortingStrategy}>
-            {live.items('abilities').map((id) => shownById.get(id)!).map((a) => (
+            <SortableContext items={rowIds} strategy={verticalListSortingStrategy}>
+            {rowIds.map((id) => shownById.get(id)!).map((a) => (
               <AbilityRow
                 key={a.id}
                 ability={a}
                 presenter={presenter}
+                canDrag={presenter && !colSort}
                 onRate={(r) =>
                   splitOn
                     ? (Object.keys(r) as Team[]).forEach((t) => rateTeam(t, a.id, r[t] ?? null))
@@ -515,7 +562,7 @@ export default function EffortValuePage() {
 
       {splitOn ? (
         <section className="ev-chart ev-teams">
-          {TEAMS.map((t) => (
+          {TEAMS.filter((t) => !presenter || focusTeam === 'both' || focusTeam === t).map((t) => (
             <TeamBoard
               key={t}
               team={t}
@@ -548,6 +595,8 @@ export default function EffortValuePage() {
 
 /** The presenter's view of the teams: who is on each, who may edit, and merging. */
 function TeamsPanel({
+  focus,
+  onFocus,
   split,
   members,
   online,
@@ -555,6 +604,8 @@ function TeamsPanel({
   onUnstick,
   onMerge,
 }: {
+  focus: Team | 'both'
+  onFocus: (f: Team | 'both') => void
   split: EvSplit
   members: TeamMember[]
   online: Presence[]
@@ -596,6 +647,16 @@ function TeamsPanel({
           </div>
         ))}
       </div>
+      <div className="teams-focus">
+        <span className="muted small">Show on this screen</span>
+        <div className="segmented" role="radiogroup" aria-label="Which team's board to show">
+          {(['both', ...TEAMS] as const).map((f) => (
+            <button key={f} role="radio" aria-checked={focus === f} onClick={() => onFocus(f)}>
+              {f === 'both' ? 'Both' : teamName(f)}
+            </button>
+          ))}
+        </div>
+      </div>
       {choosingTeam.length > 0 && <p className="muted small">Still choosing: {choosingTeam.map((p) => p.name).join(', ')}</p>}
       <div className="row teams-actions">
         <button onClick={() => setChoosing((c) => !c)} aria-expanded={choosing}>
@@ -628,6 +689,7 @@ function TeamsPanel({
 function AbilityRow({
   ability: a,
   presenter,
+  canDrag,
   hot,
   onHot,
   onPick,
@@ -636,13 +698,14 @@ function AbilityRow({
 }: {
   ability: Ability
   presenter: boolean
+  canDrag: boolean
   onRate: (r: Partial<Pick<Ability, 'effort' | 'value'>>) => void
   hot: boolean
   onHot: (id: string | null) => void
   onPick: () => void
   children?: React.ReactNode
 }) {
-  const drag = useSortable({ id: a.id, disabled: !presenter })
+  const drag = useSortable({ id: a.id, disabled: !canDrag })
   return (
     <div
       ref={drag.setNodeRef}
@@ -659,7 +722,14 @@ function AbilityRow({
       >
         {presenter ? (
           <>
-            <span ref={drag.setActivatorNodeRef} {...drag.listeners} {...drag.attributes} role={undefined} className="row-grip" title="Drag to reorder">
+            <span
+              ref={drag.setActivatorNodeRef}
+              {...drag.listeners}
+              {...drag.attributes}
+              role={undefined}
+              className={`row-grip${canDrag ? '' : ' off'}`}
+              title={canDrag ? 'Drag to reorder' : 'Turn off the column sort to drag'}
+            >
               ⠿
             </span>
             <input

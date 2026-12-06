@@ -3953,10 +3953,10 @@ button.icon.armed {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding-top: 8px;
-  border-top: 1px dashed var(--border);
+  padding: 0 6px 8px;
+  border-bottom: 1px dashed var(--border);
   flex-shrink: 0;
-  max-height: 240px;
+  max-height: 200px;
   overflow-y: auto;
 }
 .arch-note-list {
@@ -4008,4 +4008,50 @@ button.icon.armed {
   border: 2px solid var(--accent);
   border-radius: 6px;
   box-shadow: 0 4px 14px rgb(0 0 0 / 0.25);
+}
+
+/* Effort / Value: click a column header to sort. */
+.sort-head {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+  border-radius: 4px;
+  padding: 2px 2px;
+}
+.h-num .sort-head {
+  justify-content: center;
+}
+.sort-head:hover,
+.sort-head.on {
+  color: var(--text);
+}
+.sort-head:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.sort-arrow {
+  font-size: 0.62rem;
+  opacity: 0.45;
+}
+.sort-head.on .sort-arrow {
+  opacity: 1;
+  color: var(--accent);
+}
+.sort-note {
+  margin: 0 0 4px;
+}
+.row-grip.off {
+  opacity: 0.25;
+  cursor: not-allowed;
+}
+.teams-focus {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
