@@ -4064,35 +4064,34 @@ button.icon.armed {
   border-top-color: var(--border);
   border-style: dashed;
 }
-.proto-column.status-todo {
-  border-top-color: var(--accent);
-}
-.category-head {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.category-head > .status-pill {
-  display: inline-block;
+.category-progress {
   align-self: flex-start;
   margin-left: 6px;
 }
-.category-status {
-  align-self: stretch;
+/* Each prototype card shows its own status (clickable for those who can change it). */
+.proto-column .proto-card .status-pill {
+  display: inline-block;
 }
-.category-status button {
-  flex: 1;
-  font-size: 0.75rem;
-  padding: 4px 6px;
+.proto-card {
+  cursor: pointer;
 }
-.category-status button[aria-checked='true'] {
-  font-weight: 700;
+.proto-card-top {
+  align-items: flex-start;
+  gap: 8px;
 }
-.proto-column.status-active .category-status button[aria-checked='true'] {
-  background: var(--warn-soft);
-  color: var(--warn);
+.proto-card-top .status-pill {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
-.proto-column.status-done .category-status button[aria-checked='true'] {
-  background: var(--ok-soft);
-  color: var(--ok);
+button.status-pill {
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
+}
+button.status-pill:hover {
+  filter: brightness(0.94);
+  box-shadow: 0 0 0 2px currentColor inset;
+}
+.proto-card:focus-visible {
+  outline: 2px solid var(--accent);
 }

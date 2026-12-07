@@ -58,7 +58,6 @@ export default function PrototypesPage({ openId }: { openId?: string }) {
     put('protoCategories', {
       id: newId(),
       name: `Category ${categories.length + 1}`,
-      status: 'todo',
       order: (categories.at(-1)?.order ?? 0) + 1000,
       createdAt: Date.now(),
     })
@@ -159,8 +158,8 @@ export default function PrototypesPage({ openId }: { openId?: string }) {
           </header>
           <p className="muted small proto-hint">
             {presenter
-              ? 'Make categories, then drag prototypes into them. Set each category’s status in its header. Tap a card to assign people.'
-              : 'Drag prototypes assigned to you between categories. Tap a card to open it.'}
+              ? 'Make categories, then drag prototypes into them. Click a card’s status to change it, or tap the card to assign people.'
+              : 'Prototypes assigned to you can be dragged between categories, and you can click their status to change it. Tap a card to open it.'}
           </p>
 
           {prototypes.length === 0 && (
@@ -178,11 +177,12 @@ export default function PrototypesPage({ openId }: { openId?: string }) {
               // Unsorted only shows while something is in it, or while there are no categories yet.
               if (!category && items.length === 0 && categories.length > 0 && !dragged) return null
               return (
-                <DropList key={col} group={col} enabled className={`column proto-column ${category ? `status-${category.status}` : 'unsorted'}`}>
+                <DropList key={col} group={col} enabled className={`column proto-column${category ? '' : ' unsorted'}`}>
                   {category ? (
                     <CategoryHead
                       category={category}
                       count={items.length}
+                      done={items.filter((p) => p.prototype?.status === 'done').length}
                       editable={presenter}
                       onShift={(by) => shiftCategory(category, by)}
                       first={i === 1}
@@ -198,7 +198,7 @@ export default function PrototypesPage({ openId }: { openId?: string }) {
                     <SortableContext items={live.items(col)} strategy={verticalListSortingStrategy}>
                     {items.map((p) => (
                       <Sortable key={p.id} id={p.id} enabled={canMove(p)} whole className={canMove(p) ? 'drag-src' : 'drag-src static'}>
-                        {p.prototype ? <ProtoCard p={p} status={category?.status} updates={responseCount.get(p.id) ?? 0} /> : <SubmissionCard submission={p} />}
+                        {p.prototype ? <ProtoCard p={p} canSetStatus={canMove(p)} updates={responseCount.get(p.id) ?? 0} /> : <SubmissionCard submission={p} />}
                       </Sortable>
                     ))}
                     </SortableContext>
@@ -213,7 +213,7 @@ export default function PrototypesPage({ openId }: { openId?: string }) {
       <DragOverlay dropAnimation={null}>
         {dragged && (
           <div className="proto-lifted">
-            {dragged.prototype ? <ProtoCard p={dragged} status={categories.find((c) => c.id === columnOf(dragged))?.status} updates={responseCount.get(dragged.id) ?? 0} /> : <SubmissionCard submission={dragged} />}
+            {dragged.prototype ? <ProtoCard p={dragged} canSetStatus={false} updates={responseCount.get(dragged.id) ?? 0} /> : <SubmissionCard submission={dragged} />}
           </div>
         )}
       </DragOverlay>
@@ -221,10 +221,11 @@ export default function PrototypesPage({ openId }: { openId?: string }) {
   )
 }
 
-/** A category's header: its name and status (the presenter can rename it, set its status, move or delete it). */
+/** A category's header: its name and how many of its prototypes are done (the presenter can rename, move or delete it). */
 function CategoryHead({
   category: c,
   count,
+  done,
   editable,
   onShift,
   first,
@@ -232,6 +233,7 @@ function CategoryHead({
 }: {
   category: ProtoCategory
   count: number
+  done: number
   editable: boolean
   onShift: (by: -1 | 1) => void
   first: boolean
@@ -276,26 +278,48 @@ function CategoryHead({
           </>
         )}
       </div>
-      {editable ? (
-        <div className="segmented category-status" role="radiogroup" aria-label={`Status of ${c.name}`}>
-          {STATUS.map((st) => (
-            <button key={st.id} role="radio" aria-checked={c.status === st.id} onClick={() => patch('protoCategories', c.id, { status: st.id })}>
-              {st.label}
-            </button>
-          ))}
-        </div>
-      ) : (
-        <span className={`status-pill ${c.status}`}>{statusLabel(c.status)}</span>
+      {count > 0 && (
+        <span className="muted small category-progress">
+          {done} of {count} done
+        </span>
       )}
     </header>
   )
 }
 
-function ProtoCard({ p, status, updates }: { p: Submission; status?: PrototypeStatus; updates: number }) {
+const NEXT_STATUS: Record<PrototypeStatus, PrototypeStatus> = { todo: 'active', active: 'done', done: 'todo' }
+
+function ProtoCard({ p, canSetStatus, updates }: { p: Submission; canSetStatus: boolean; updates: number }) {
   const { name } = useSession()
+  const status = p.prototype!.status
+  const open = () => navigate(`prototypes/${p.id}`)
   return (
-    <button className={`proto-card${status ? ` status-${status}` : ''}`} onClick={() => navigate(`prototypes/${p.id}`)}>
-      <span className="proto-title">{p.text}</span>
+    <div
+      role="link"
+      tabIndex={0}
+      className={`proto-card status-${status}`}
+      onClick={open}
+      onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && open()}
+    >
+      <span className="proto-card-top">
+        <span className="proto-title">{p.text}</span>
+        {canSetStatus ? (
+          <button
+            className={`status-pill ${status}`}
+            title="Click to change: Not started → In progress → Done"
+            aria-label={`Status: ${statusLabel(status)}. Click to change.`}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation()
+              patch('submissions', p.id, { prototype: { ...p.prototype!, status: NEXT_STATUS[status] } })
+            }}
+          >
+            {statusLabel(status)}
+          </button>
+        ) : (
+          <span className={`status-pill ${status}`}>{statusLabel(status)}</span>
+        )}
+      </span>
       <span className="assignees">
         {p.prototype!.assignees.length ? (
           p.prototype!.assignees.map((a) => (
@@ -310,7 +334,7 @@ function ProtoCard({ p, status, updates }: { p: Submission; status?: PrototypeSt
       <span className="muted small">
         {updates} {updates === 1 ? 'update' : 'updates'}
       </span>
-    </button>
+    </div>
   )
 }
 
@@ -398,8 +422,21 @@ function PrototypeDetail({ submission: s, categories }: { submission: Submission
               ) : (
                 <strong>{category?.name ?? 'Unsorted'}</strong>
               )}
-              {category && <span className={`status-pill ${category.status}`}>{statusLabel(category.status)}</span>}
             </div>
+          </div>
+          <div>
+            <h4>Status</h4>
+            {canMove ? (
+              <div className="segmented" role="radiogroup" aria-label="Status">
+                {STATUS.map((st) => (
+                  <button key={st.id} role="radio" aria-checked={proto.status === st.id} onClick={() => setProto({ status: st.id })}>
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <span className={`status-pill ${proto.status}`}>{statusLabel(proto.status)}</span>
+            )}
           </div>
           <div>
             <h4>Assigned to</h4>

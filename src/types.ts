@@ -34,11 +34,10 @@ export interface Submission {
   }
 }
 
-/** A column the presenter makes on the Prototypes page, with its own status. */
+/** A column the presenter makes on the Prototypes page; each prototype in it has its own status. */
 export interface ProtoCategory {
   id: string
   name: string
-  status: PrototypeStatus
   /** Left-to-right position. */
   order: number
   createdAt: number
